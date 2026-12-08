@@ -15,7 +15,11 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
       - name: get video
         env: {GH_TOKEN: '${{ github.token }}'}
-        run: gh release download v1 --pattern "${{ inputs.asset }}" --dir . --repo "$GITHUB_REPOSITORY"
+        run: |
+          IFS=',' read -ra A <<< "${{ inputs.asset }}"
+          : > list.txt
+          for a in "${A[@]}"; do gh release download v1 --pattern "$a" --dir . --repo "$GITHUB_REPOSITORY"; echo "file '$PWD/$a'" >> list.txt; done
+          if [ "${#A[@]}" -gt 1 ]; then ffmpeg -v error -f concat -safe 0 -i list.txt -c copy full.mp4; echo full.mp4 > main.txt; else echo "${A[0]}" > main.txt; fi
       - name: stream
         env: {RTMP_KEY: '${{ secrets.RTMP_KEY }}'}
-        run: python3 -u stream.py "${{ inputs.asset }}" "${{ inputs.duration }}" "${{ inputs.start }}"
+        run: python3 -u stream.py "$(cat main.txt)" "${{ inputs.duration }}" "${{ inputs.start }}"
