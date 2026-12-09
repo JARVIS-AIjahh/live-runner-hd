@@ -8,18 +8,50 @@ on:
 jobs:
   stream:
     runs-on: ubuntu-latest
-    timeout-minutes: 330
+    # GitHub-hosted runners hard-cap a job at 6h (360 min) whatever timeout-minutes says.
+    # 350 leaves ~10 min headroom for checkout, ffmpeg install, asset download and teardown.
+    timeout-minutes: 350
+    env:
+      # Longest stream a dispatch may ask for, after the setup reserve below.
+      MAX_STREAM_MINUTES: '330'
+      SETUP_RESERVE_MINUTES: '20'
     steps:
       - uses: actions/checkout@v4
+      - name: validate duration
+        env:
+          DUR_IN: ${{ inputs.duration }}
+          START_IN: ${{ inputs.start }}
+        run: |
+          dur="$DUR_IN"
+          start="$START_IN"
+          for v in "$dur" "$start"; do
+            case "$v" in
+              ''|*[!0-9]*) echo "::error::duration and start must be whole seconds, got '$v'"; exit 1 ;;
+            esac
+          done
+          if [ "$dur" -le "$start" ]; then
+            echo "::error::duration ($dur) must be greater than start ($start)"; exit 1
+          fi
+          need=$(( (dur - start + 59) / 60 + SETUP_RESERVE_MINUTES ))
+          echo "requested ${dur}s from offset ${start}s -> ~$(( (dur - start) / 60 )) min of stream, ~${need} min of job"
+          if [ "$need" -gt "$MAX_STREAM_MINUTES" ]; then
+            echo "::error::requested stream needs ~${need} min but this job is capped at ${MAX_STREAM_MINUTES} min (GitHub-hosted runners stop a job at 6h no matter what). Lower duration or split the class."
+            exit 1
+          fi
       - name: ffmpeg
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
       - name: get video
-        env: {GH_TOKEN: '${{ github.token }}'}
+        env:
+          GH_TOKEN: '${{ github.token }}'
+          ASSET_IN: ${{ inputs.asset }}
         run: |
-          IFS=',' read -ra A <<< "${{ inputs.asset }}"
+          IFS=',' read -ra A <<< "$ASSET_IN"
           : > list.txt
           for a in "${A[@]}"; do gh release download v1 --pattern "$a" --dir . --repo "$GITHUB_REPOSITORY"; echo "file '$PWD/$a'" >> list.txt; done
           if [ "${#A[@]}" -gt 1 ]; then ffmpeg -v error -f concat -safe 0 -i list.txt -c copy full.mp4; echo full.mp4 > main.txt; else echo "${A[0]}" > main.txt; fi
       - name: stream
-        env: {RTMP_KEY: '${{ secrets.RTMP_KEY }}'}
-        run: python3 -u stream.py "$(cat main.txt)" "${{ inputs.duration }}" "${{ inputs.start }}"
+        env:
+          RTMP_KEY: '${{ secrets.RTMP_KEY }}'
+          DUR_IN: ${{ inputs.duration }}
+          START_IN: ${{ inputs.start }}
+        run: python3 -u stream.py "$(cat main.txt)" "$DUR_IN" "$START_IN"
