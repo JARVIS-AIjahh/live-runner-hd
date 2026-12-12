@@ -5,6 +5,8 @@ on:
       asset: {description: release asset name, default: hd1.mp4}
       duration: {description: video seconds, default: '7702'}
       start: {description: start offset seconds, default: '0'}
+      channel: {description: 'which channel key to use: fans | 2.0 | legacy (default: legacy = the single RTMP_KEY secret)', default: ''}
+      dry_run: {description: 'select the key and stop without streaming (true/false)', default: 'false'}
 jobs:
   stream:
     runs-on: ubuntu-latest
@@ -17,6 +19,35 @@ jobs:
       SETUP_RESERVE_MINUTES: '20'
     steps:
       - uses: actions/checkout@v4
+      # One key per channel: RTMP_KEY_FANS and RTMP_KEY_20, so a channel's key never has to be
+      # swapped in and out. An empty channel input keeps the old single-secret behaviour
+      # (RTMP_KEY), which is what a dispatch that names no channel gets.
+      - name: select stream key
+        env:
+          CH_IN: ${{ inputs.channel }}
+          DRY_IN: ${{ inputs.dry_run }}
+          KEY_LEGACY: ${{ secrets.RTMP_KEY }}
+          KEY_FANS: ${{ secrets.RTMP_KEY_FANS }}
+          KEY_20: ${{ secrets.RTMP_KEY_20 }}
+        run: |
+          ch="$(printf '%s' "$CH_IN" | tr -d '[:space:]')"
+          case "$ch" in
+            ''|legacy) name=RTMP_KEY; val="$KEY_LEGACY" ;;
+            fans) name=RTMP_KEY_FANS; val="$KEY_FANS" ;;
+            2.0|20|2_0) name=RTMP_KEY_20; val="$KEY_20" ;;
+            *) echo "::error::unknown channel '$ch' (use fans, 2.0 or legacy)"; exit 1 ;;
+          esac
+          if [ -z "$val" ]; then
+            echo "::error::secret $name is empty for channel '${ch:-legacy}'; refusing to stream"
+            exit 1
+          fi
+          echo "::add-mask::$val"
+          echo "channel input: '${ch:-legacy}'"
+          echo "stream key source: $name (length ${#val})"
+          printf 'RTMP_KEY=%s\nKEY_NAME=%s\n' "$val" "$name" >> "$GITHUB_ENV"
+          if [ "$DRY_IN" = "true" ]; then
+            echo "DRY RUN: key selected from $name, nothing is streamed"
+          fi
       - name: validate duration
         env:
           DUR_IN: ${{ inputs.duration }}
@@ -39,8 +70,10 @@ jobs:
             exit 1
           fi
       - name: ffmpeg
+        if: ${{ inputs.dry_run != 'true' }}
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
       - name: get video
+        if: ${{ inputs.dry_run != 'true' }}
         env:
           GH_TOKEN: '${{ github.token }}'
           ASSET_IN: ${{ inputs.asset }}
@@ -50,8 +83,8 @@ jobs:
           for a in "${A[@]}"; do gh release download v1 --pattern "$a" --dir . --repo "$GITHUB_REPOSITORY"; echo "file '$PWD/$a'" >> list.txt; done
           if [ "${#A[@]}" -gt 1 ]; then ffmpeg -v error -f concat -safe 0 -i list.txt -c copy full.mp4; echo full.mp4 > main.txt; else echo "${A[0]}" > main.txt; fi
       - name: stream
+        if: ${{ inputs.dry_run != 'true' }}
         env:
-          RTMP_KEY: '${{ secrets.RTMP_KEY }}'
           DUR_IN: ${{ inputs.duration }}
           START_IN: ${{ inputs.start }}
         run: python3 -u stream.py "$(cat main.txt)" "$DUR_IN" "$START_IN"
