@@ -7,6 +7,8 @@ on:
       start: {description: start offset seconds, default: '0'}
       channel: {description: 'which channel key to use: fans | 2.0 | legacy (default: legacy = the single RTMP_KEY secret)', default: ''}
       dry_run: {description: 'select the key and stop without streaming (true/false)', default: 'false'}
+      tg_msg: {description: 'Telegram message id to fetch at run time (empty = use release asset)', default: ''}
+      probe_seconds: {description: 'test mode: download, probe, decode N seconds, delete temp, no stream (0 = off)', default: '0'}
 jobs:
   stream:
     runs-on: ubuntu-latest
@@ -72,8 +74,22 @@ jobs:
       - name: ffmpeg
         if: ${{ inputs.dry_run != 'true' }}
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
-      - name: get video
-        if: ${{ inputs.dry_run != 'true' }}
+      - name: get video (telegram)
+        if: ${{ inputs.dry_run != 'true' && inputs.tg_msg != '' }}
+        env:
+          TG_SESSION_STRING: ${{ secrets.TG_SESSION_STRING }}
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          TG_MSG_ID: ${{ inputs.tg_msg }}
+          DEST: ${{ runner.temp }}/asset.mp4
+        run: |
+          python3 -m pip install --quiet --disable-pip-version-check telethon
+          python3 -u tools/tg_fetch.py
+          echo "MAIN_FILE=$DEST" >> "$GITHUB_ENV"
+          echo "fetched $(stat -c%s "$DEST") bytes"
+      - name: get video (release)
+        if: ${{ inputs.dry_run != 'true' && inputs.tg_msg == '' }}
         env:
           GH_TOKEN: '${{ github.token }}'
           ASSET_IN: ${{ inputs.asset }}
@@ -82,9 +98,23 @@ jobs:
           : > list.txt
           for a in "${A[@]}"; do gh release download v1 --pattern "$a" --dir . --repo "$GITHUB_REPOSITORY"; echo "file '$PWD/$a'" >> list.txt; done
           if [ "${#A[@]}" -gt 1 ]; then ffmpeg -v error -f concat -safe 0 -i list.txt -c copy full.mp4; echo full.mp4 > main.txt; else echo "${A[0]}" > main.txt; fi
+      - name: probe (test mode, no stream)
+        if: ${{ inputs.dry_run != 'true' && inputs.probe_seconds != '0' }}
+        env:
+          PROBE_IN: ${{ inputs.probe_seconds }}
+        run: |
+          f="$MAIN_FILE"
+          echo "file: $f  size: $(stat -c%s "$f") bytes"
+          ffprobe -v error -show_entries format=duration,size,format_name -of default=nw=1 "$f"
+          ffmpeg -v error -t "$PROBE_IN" -i "$f" -f null - && echo "decoded ${PROBE_IN}s with no errors"
+          rm -f "$f"; echo "temp deleted: $([ -f "$f" ] && echo NO || echo YES)"
+          echo "workspace leftovers:"; ls -la "$RUNNER_TEMP" | tail -5
+      - name: cleanup temp
+        if: ${{ always() }}
+        run: rm -f "${{ runner.temp }}/asset.mp4" "${{ runner.temp }}"/*.mp4 2>/dev/null; echo "cleanup done"
       - name: stream
-        if: ${{ inputs.dry_run != 'true' }}
+        if: ${{ inputs.dry_run != 'true' && inputs.probe_seconds == '0' }}
         env:
           DUR_IN: ${{ inputs.duration }}
           START_IN: ${{ inputs.start }}
-        run: python3 -u stream.py "$(cat main.txt)" "$DUR_IN" "$START_IN"
+        run: python3 -u stream.py "${MAIN_FILE:-$(cat main.txt)}" "$DUR_IN" "$START_IN"
