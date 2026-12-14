@@ -28,14 +28,14 @@ def pump(slug,budget=95,chunk=8*1024*1024):
     st=state(slug)
     if not st: raise SystemExit('no session; run start')
     if st.get('done'): print(slug,'already done',st['id']); return
-    f=open(entry(slug)['file'],'rb'); size=st['size']; deadline=time.monotonic()+budget
+    f=open(entry(slug)['file'],'rb'); size=st['size']; deadline=time.monotonic()+budget; tok=token()
     u=urllib.parse.urlparse(st['uri'])
     while st['offset']<size and time.monotonic()<deadline:
         start_off=st['offset']; n=min(chunk,size-start_off)
         f.seek(start_off); data=f.read(n)
         conn=http.client.HTTPSConnection(u.netloc,timeout=60)
         conn.putrequest('PUT',u.path+('?'+u.query if u.query else ''))
-        conn.putheader('Authorization','Bearer '+token())
+        conn.putheader('Authorization','Bearer '+tok)
         conn.putheader('Content-Length',str(len(data)))
         conn.putheader('Content-Range',f'bytes {start_off}-{start_off+len(data)-1}/{size}')
         conn.endheaders(data)
