@@ -7,7 +7,8 @@ on:
       start: {description: start offset seconds, default: '0'}
       channel: {description: 'which channel key to use: fans | 2.0 | legacy (default: legacy = the single RTMP_KEY secret)', default: ''}
       dry_run: {description: 'select the key and stop without streaming (true/false)', default: 'false'}
-      tg_msg: {description: 'Telegram message id to fetch at run time (empty = use release asset)', default: ''}
+      tg_msg: {description: 'Telegram message ids, comma separated, fetched at run time (empty = use release asset)', default: ''}
+      tg_parts: {description: 'parallel byte-range connections per Telegram file (default 8)', default: '8'}
       probe_seconds: {description: 'test mode: download, probe, decode N seconds, delete temp, no stream (0 = off)', default: '0'}
 jobs:
   stream:
@@ -81,11 +82,12 @@ jobs:
           TG_API_ID: ${{ secrets.TG_API_ID }}
           TG_API_HASH: ${{ secrets.TG_API_HASH }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
-          TG_MSG_ID: ${{ inputs.tg_msg }}
+          TG_MSG_IDS: ${{ inputs.tg_msg }}
+          PARTS: ${{ inputs.tg_parts }}
           DEST: ${{ runner.temp }}/asset.mp4
         run: |
           python3 -m pip install --quiet --disable-pip-version-check telethon
-          python3 -u tools/tg_fetch.py
+          python3 -u tools/tg_fetch_par.py
           echo "MAIN_FILE=$DEST" >> "$GITHUB_ENV"
           echo "fetched $(stat -c%s "$DEST") bytes"
       - name: get video (release)
