@@ -11,6 +11,10 @@ on:
       tg_parts: {description: 'parallel byte-range connections per Telegram file (default 8)', default: '8'}
       probe_seconds: {description: 'test mode: download, probe, decode N seconds, delete temp, no stream (0 = off)', default: '0'}
       speed: {description: 'speed factor applied before streaming, e.g. 1.1 (empty or 1 = no conversion)', default: ''}
+      new_broadcast: {description: 'create a fresh YouTube broadcast per run so old replays stay intact (true/false)', default: 'true'}
+      title: {description: 'title for the new broadcast (only used when new_broadcast is true)', default: 'Live class'}
+      privacy: {description: 'privacy for the new broadcast: public | unlisted | private', default: 'public'}
+      bc_only: {description: 'test mode: create the per-run broadcast and stop before streaming (true/false)', default: 'false'}
 jobs:
   stream:
     runs-on: ubuntu-latest
@@ -126,12 +130,36 @@ jobs:
           ffmpeg -v error -t "$PROBE_IN" -i "$f" -f null - && echo "decoded ${PROBE_IN}s with no errors"
           rm -f "$f"; echo "temp deleted: $([ -f "$f" ] && echo NO || echo YES)"
           echo "workspace leftovers:"; ls -la "$RUNNER_TEMP" | tail -5
+      # One broadcast + stream per run: the channel's persistent key is bound to a single video,
+      # so reusing it overwrites that video's title/thumbnail/archive on every live.
+      - name: create broadcast (new video per run)
+        id: newbc
+        if: ${{ inputs.dry_run != 'true' && inputs.probe_seconds == '0' && inputs.new_broadcast != 'false' }}
+        continue-on-error: true
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ inputs.channel == 'fans' && secrets.YT_REFRESH_TOKEN_FANS || secrets.YT_REFRESH_TOKEN_20 }}
+          BC_TITLE: ${{ inputs.title }}
+          BC_PRIVACY: ${{ inputs.privacy }}
+          BC_STATE_FILE: ${{ runner.temp }}/yt_broadcast.json
+        run: python3 tools/yt_broadcast.py create
       - name: stream
-        if: ${{ inputs.dry_run != 'true' && inputs.probe_seconds == '0' }}
+        if: ${{ inputs.dry_run != 'true' && inputs.probe_seconds == '0' && inputs.bc_only != 'true' }}
         env:
           DUR_IN: ${{ inputs.duration }}
           START_IN: ${{ inputs.start }}
         run: python3 -u stream.py "${MAIN_FILE:-$(cat main.txt)}" "$DUR_IN" "$START_IN"
+      # Remove the broadcast only if it never went live (a real class archive is never deleted).
+      - name: delete unused broadcast
+        if: ${{ always() && inputs.dry_run != 'true' && inputs.probe_seconds == '0' && inputs.new_broadcast != 'false' }}
+        continue-on-error: true
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ inputs.channel == 'fans' && secrets.YT_REFRESH_TOKEN_FANS || secrets.YT_REFRESH_TOKEN_20 }}
+          BC_STATE_FILE: ${{ runner.temp }}/yt_broadcast.json
+        run: python3 tools/yt_broadcast.py cleanup
       - name: cleanup temp (after stream)
         if: ${{ always() }}
         run: rm -f "${{ runner.temp }}"/*.mp4 2>/dev/null; echo "cleanup done"

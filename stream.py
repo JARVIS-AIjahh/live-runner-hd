@@ -1,6 +1,8 @@
 import subprocess,os,re,sys,time
-KEY=os.environ['RTMP_KEY'];FILE=sys.argv[1];DUR=float(sys.argv[2]);base=float(sys.argv[3]) if len(sys.argv)>3 else 0
-URL='rtmps://a.rtmps.youtube.com:443/live2/'+KEY
+KEY=os.environ.get('RTMP_KEY','');FILE=sys.argv[1];DUR=float(sys.argv[2]);base=float(sys.argv[3]) if len(sys.argv)>3 else 0
+# per-run broadcast: RTMP_URL comes from tools/yt_broadcast.py; the channel's persistent key is the fallback
+URL=os.environ.get('RTMP_URL') or ('rtmps://a.rtmps.youtube.com:443/live2/'+KEY)
+print('ingest: per-run broadcast' if os.environ.get('RTMP_URL') else 'ingest: persistent channel key', flush=True)
 VF="[0:v]split[a][b];[b]crop=1280:58:0:662,boxblur=25:5:12:5[bb];[a][bb]overlay=0:662,format=yuv420p"
 def run(b):
     open('prog.txt','w').close()
