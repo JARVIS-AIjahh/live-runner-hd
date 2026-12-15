@@ -81,7 +81,7 @@ jobs:
         if: ${{ inputs.dry_run != 'true' }}
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
       - name: get video (telegram)
-        if: ${{ inputs.dry_run != 'true' && inputs.tg_msg != '' }}
+        if: ${{ inputs.dry_run != 'true' && inputs.bc_only != 'true' && inputs.tg_msg != '' }}
         env:
           TG_SESSION_STRING: ${{ secrets.TG_SESSION_STRING }}
           TG_API_ID: ${{ secrets.TG_API_ID }}
@@ -96,7 +96,7 @@ jobs:
           echo "MAIN_FILE=$DEST" >> "$GITHUB_ENV"
           echo "fetched $(stat -c%s "$DEST") bytes"
       - name: get video (release)
-        if: ${{ inputs.dry_run != 'true' && inputs.tg_msg == '' }}
+        if: ${{ inputs.dry_run != 'true' && inputs.bc_only != 'true' && inputs.tg_msg == '' }}
         env:
           GH_TOKEN: '${{ github.token }}'
           ASSET_IN: ${{ inputs.asset }}
@@ -106,7 +106,7 @@ jobs:
           for a in "${A[@]}"; do gh release download v1 --pattern "$a" --dir . --repo "$GITHUB_REPOSITORY"; echo "file '$PWD/$a'" >> list.txt; done
           if [ "${#A[@]}" -gt 1 ]; then ffmpeg -v error -f concat -safe 0 -i list.txt -c copy full.mp4; echo full.mp4 > main.txt; else echo "${A[0]}" > main.txt; fi
       - name: speed up before streaming
-        if: ${{ inputs.dry_run != 'true' && inputs.speed != '' && inputs.speed != '1' && inputs.speed != '1.0' }}
+        if: ${{ inputs.dry_run != 'true' && inputs.bc_only != 'true' && inputs.speed != '' && inputs.speed != '1' && inputs.speed != '1.0' }}
         env:
           SPD: ${{ inputs.speed }}
         run: |
@@ -120,7 +120,7 @@ jobs:
           rm -f "$f"
           echo "MAIN_FILE=$out" >> "$GITHUB_ENV"
       - name: probe (test mode, no stream)
-        if: ${{ inputs.dry_run != 'true' && inputs.probe_seconds != '0' }}
+        if: ${{ inputs.dry_run != 'true' && inputs.bc_only != 'true' && inputs.probe_seconds != '0' }}
         env:
           PROBE_IN: ${{ inputs.probe_seconds }}
         run: |
