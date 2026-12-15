@@ -126,13 +126,12 @@ jobs:
           ffmpeg -v error -t "$PROBE_IN" -i "$f" -f null - && echo "decoded ${PROBE_IN}s with no errors"
           rm -f "$f"; echo "temp deleted: $([ -f "$f" ] && echo NO || echo YES)"
           echo "workspace leftovers:"; ls -la "$RUNNER_TEMP" | tail -5
-      - name: cleanup temp
-        if: ${{ always() }}
-        run: rm -f "${{ runner.temp }}/asset.mp4" "${{ runner.temp }}"/*.mp4 2>/dev/null; echo "cleanup done"
       - name: stream
         if: ${{ inputs.dry_run != 'true' && inputs.probe_seconds == '0' }}
         env:
           DUR_IN: ${{ inputs.duration }}
           START_IN: ${{ inputs.start }}
         run: python3 -u stream.py "${MAIN_FILE:-$(cat main.txt)}" "$DUR_IN" "$START_IN"
-
+      - name: cleanup temp (after stream)
+        if: ${{ always() }}
+        run: rm -f "${{ runner.temp }}"/*.mp4 2>/dev/null; echo "cleanup done"
