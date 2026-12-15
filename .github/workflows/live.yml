@@ -10,6 +10,7 @@ on:
       tg_msg: {description: 'Telegram message ids, comma separated, fetched at run time (empty = use release asset)', default: ''}
       tg_parts: {description: 'parallel byte-range connections per Telegram file (default 8)', default: '8'}
       probe_seconds: {description: 'test mode: download, probe, decode N seconds, delete temp, no stream (0 = off)', default: '0'}
+      speed: {description: 'speed factor applied before streaming, e.g. 1.1 (empty or 1 = no conversion)', default: ''}
 jobs:
   stream:
     runs-on: ubuntu-latest
@@ -100,6 +101,20 @@ jobs:
           : > list.txt
           for a in "${A[@]}"; do gh release download v1 --pattern "$a" --dir . --repo "$GITHUB_REPOSITORY"; echo "file '$PWD/$a'" >> list.txt; done
           if [ "${#A[@]}" -gt 1 ]; then ffmpeg -v error -f concat -safe 0 -i list.txt -c copy full.mp4; echo full.mp4 > main.txt; else echo "${A[0]}" > main.txt; fi
+      - name: speed up before streaming
+        if: ${{ inputs.dry_run != 'true' && inputs.speed != '' && inputs.speed != '1' && inputs.speed != '1.0' }}
+        env:
+          SPD: ${{ inputs.speed }}
+        run: |
+          f="${MAIN_FILE:-$(cat main.txt)}"
+          case "$SPD" in *[!0-9.]*|'') echo "::error::speed must be a number like 1.1"; exit 1 ;; esac
+          out="${f%.*}_spd.mp4"
+          echo "converting $f -> $out at ${SPD}x (setpts/atempo, libx264 ultrafast crf23, aac 128k, faststart)"
+          ffmpeg -v error -stats -i "$f" -vf "setpts=PTS/$SPD" -af "atempo=$SPD" \
+            -c:v libx264 -preset ultrafast -crf 23 -c:a aac -b:a 128k -movflags +faststart -threads 2 "$out"
+          ffprobe -v error -show_entries format=duration,size -of default=nw=1 "$out"
+          rm -f "$f"
+          echo "MAIN_FILE=$out" >> "$GITHUB_ENV"
       - name: probe (test mode, no stream)
         if: ${{ inputs.dry_run != 'true' && inputs.probe_seconds != '0' }}
         env:
@@ -120,3 +135,4 @@ jobs:
           DUR_IN: ${{ inputs.duration }}
           START_IN: ${{ inputs.start }}
         run: python3 -u stream.py "${MAIN_FILE:-$(cat main.txt)}" "$DUR_IN" "$START_IN"
+
